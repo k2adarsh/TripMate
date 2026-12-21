@@ -1,3 +1,6 @@
+import { TravelPreferencesForm } from "@/components/itinerary/TravelPreferences";
+import { DEFAULT_PREFERENCES, type TravelPreferences } from "@/types/itinerary";
+
 import { useState, useRef } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View, Animated, Easing } from "react-native";
 import type { ScrollViewInstance } from "react-native";
@@ -20,7 +23,7 @@ import type { TripsThemeColors } from "@/components/trips/TripCard";
 type Props = {
   initialData?: TripFormData;
   colors: TripsThemeColors;
-  onSubmit: (data: TripFormData) => Promise<void>;
+  onSubmit: (data: TripFormData, preferences: TravelPreferences) => Promise<void>;
   onCancel: () => void;
   submitting?: boolean;
   title: string;
@@ -34,6 +37,7 @@ export function TripForm({
   submitting,
   title,
 }: Props) {
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [formData, setFormData] = useState<TripFormData>(
     initialData || getDefaultFormData()
   );
@@ -80,7 +84,9 @@ export function TripForm({
     formData.budget !== baseline.budget ||
     formData.currency !== baseline.currency ||
     formData.travellers !== baseline.travellers ||
-    formData.notes !== baseline.notes;
+    formData.notes !== baseline.notes ||
+    (!title.includes("Edit") &&
+      JSON.stringify(preferences) !== JSON.stringify(DEFAULT_PREFERENCES));
 
   const requestCancel = () => {
     if (submitting) return;
@@ -139,7 +145,7 @@ export function TripForm({
     if (!hasErrors(validationErrors)) {
       isSubmittingRef.current = true;
       try {
-        await onSubmit(formData);
+        await onSubmit(formData, preferences);
       } finally {
         isSubmittingRef.current = false;
       }
@@ -555,6 +561,15 @@ export function TripForm({
             <Animated.Text style={[styles.errorText, { color: colors.error }]}>{errors.travellers}</Animated.Text>
           )}
         </View>
+
+        {!title.includes("Edit") && (
+          <TravelPreferencesForm
+            value={preferences}
+            onChange={setPreferences}
+            colors={colors}
+            disabled={submitting}
+          />
+        )}
 
         {/* Notes */}
         <View style={styles.field}>
