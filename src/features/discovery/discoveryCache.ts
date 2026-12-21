@@ -1,6 +1,7 @@
 import type { NearbyPlace } from "@/types/nearbyPlace";
 
 export const DISCOVERY_CACHE_TTL_MS = 10 * 60 * 1000;
+const STALE_GRACE_MS = 20 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 32;
 
 type CacheEntry = {
@@ -19,10 +20,15 @@ export function buildDiscoveryCacheKey(
   longitude: number,
   radiusMeters: number,
 ): string {
-  const latKey = Number(latitude.toFixed(5));
-  const lonKey = Number(longitude.toFixed(5));
-  const radiusKey = Math.round(radiusMeters);
-  return `${latKey},${lonKey}:${radiusKey}`;
+  return `${latitude},${longitude}:${radiusMeters}`;
+}
+
+/** Never extend freshness on a failed refresh or mask a failure with an empty list. */
+export function getStalePlaces(key: string): NearbyPlace[] | undefined {
+  const cached = responseCache.get(key);
+  if (cached?.places.length && Date.now() < cached.expiresAt + STALE_GRACE_MS) {
+    return cached.places;
+  }
 }
 
 /**
@@ -44,14 +50,15 @@ export async function getOrLoadCachedPlaces(
     return cached.places;
   }
 
-  responseCache.delete(key);
-
   const request = loader();
   inflightRequests.set(key, request);
 
   try {
     const places = await request;
+    // A cache reset may have started a newer request for this same key.
+    if (inflightRequests.get(key) !== request) return places;
 
+    responseCache.delete(key);
     if (responseCache.size >= MAX_CACHE_ENTRIES) {
       const oldestKey = responseCache.keys().next().value;
       if (oldestKey !== undefined) {
@@ -66,7 +73,7 @@ export async function getOrLoadCachedPlaces(
 
     return places;
   } finally {
-    inflightRequests.delete(key);
+    if (inflightRequests.get(key) === request) inflightRequests.delete(key);
   }
 }
 

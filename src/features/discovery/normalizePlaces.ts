@@ -114,7 +114,7 @@ export function assertValidOverpassResponse(raw: unknown): RawOverpassElement[] 
     throw new Error("Invalid Overpass API response: expected a JSON object.");
   }
 
-  if (typeof raw.remark === "string" && /error|timed out|exceeded/i.test(raw.remark)) {
+  if (typeof raw.remark === "string" && raw.remark.trim()) {
     throw new Error(`Overpass API returned an error: ${raw.remark}`);
   }
 
@@ -137,6 +137,7 @@ export function normalizeOverpassPlaces(
   const elements = assertValidOverpassResponse(rawResponse);
   const seenIds = new Set<string>();
   const places: NearbyPlace[] = [];
+  let hasOsmElement = false;
 
   for (const element of elements) {
     if (!isPlainObject(element)) continue;
@@ -153,6 +154,7 @@ export function normalizeOverpassPlaces(
       continue;
     }
 
+    hasOsmElement = true;
     const id = buildStableOsmPlaceId(osmType, rawId);
     if (seenIds.has(id)) {
       continue;
@@ -211,5 +213,8 @@ export function normalizeOverpassPlaces(
     places.push(place);
   }
 
+  if (elements.length && !hasOsmElement) {
+    throw new Error("Invalid Overpass API response: no recognizable OSM elements.");
+  }
   return places.sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name));
 }

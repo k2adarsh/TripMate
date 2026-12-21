@@ -1,6 +1,7 @@
 import {
   buildDiscoveryCacheKey,
   getOrLoadCachedPlaces,
+  getStalePlaces,
 } from "@/features/discovery/discoveryCache";
 import { normalizeOverpassPlaces } from "@/features/discovery/normalizePlaces";
 import {
@@ -31,77 +32,110 @@ export class NearbyPlacesError extends Error {
   }
 }
 
-async function fetchNearbyPlacesFromOverpass(
-  latitude: number,
-  longitude: number,
-  radiusMeters: number,
-): Promise<NearbyPlace[]> {
-  const query = buildOverpassQuery(latitude, longitude, radiusMeters);
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), OVERPASS_REQUEST_TIMEOUT_MS);
+let rateLimitedUntil = 0;
 
-  let response: Response;
-  try {
-    response = await fetch(OVERPASS_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-        "User-Agent": "TripMate/1.0 (https://github.com/opencodeiiita/TripMate)",
-      },
-      body: `data=${encodeURIComponent(query)}`,
-      signal: controller.signal,
-    });
-  } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new NearbyPlacesError(
-        "Nearby places request timed out. Please try again shortly.",
-        "TIMEOUT",
-      );
-    }
-    throw new NearbyPlacesError(
-      "Unable to reach OpenStreetMap Overpass API. Check your network connection.",
-      "NETWORK_ERROR",
-    );
-  } finally {
-    clearTimeout(timeoutId);
-  }
+function rateLimitError() {
+  const seconds = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+  return new NearbyPlacesError(
+    `Too many nearby places requests. Try again in ${seconds} seconds.`,
+    "RATE_LIMITED",
+    429,
+  );
+}
+
+function timeoutError(status?: number) {
+  return new NearbyPlacesError(
+    "Nearby places took too long to load. Please try again shortly.",
+    "TIMEOUT",
+    status,
+  );
+}
+
+async function requestPlaces(query: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(OVERPASS_API_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    },
+    body: `data=${encodeURIComponent(query)}`,
+    signal,
+  });
 
   if (response.status === 429) {
-    throw new NearbyPlacesError(
-      "Overpass API rate limit reached (HTTP 429). Please wait before retrying.",
-      "RATE_LIMITED",
-      response.status,
-    );
+    const retryAfter = response.headers.get("Retry-After");
+    const now = Date.now();
+    const until =
+      retryAfter && /^\d+$/.test(retryAfter)
+        ? now + Number(retryAfter) * 1000
+        : Date.parse(retryAfter ?? "");
+    // Cross-origin responses may not expose Retry-After to browsers.
+    const retryAt = Number.isFinite(until) && until > now ? until : now + 30_000;
+    rateLimitedUntil = Math.max(rateLimitedUntil, retryAt);
+    throw rateLimitError();
   }
-
+  if (response.status === 408 || response.status === 504) throw timeoutError(response.status);
   if (!response.ok) {
     throw new NearbyPlacesError(
-      `Overpass API request failed with status ${response.status}.`,
+      `Nearby places are unavailable (HTTP ${response.status}). Please try again later.`,
       "SERVER_ERROR",
       response.status,
     );
   }
 
-  let rawJson: unknown;
+  const body = await response.text();
   try {
-    rawJson = await response.json();
+    return JSON.parse(body);
   } catch {
     throw new NearbyPlacesError(
-      "Overpass API returned unreadable JSON.",
+      "The places service returned unreadable data. Please try again later.",
       "INVALID_RESPONSE",
       response.status,
     );
   }
+}
 
+async function fetchNearbyPlacesFromOverpass(
+  latitude: number,
+  longitude: number,
+  radiusMeters: number,
+): Promise<NearbyPlace[]> {
+  if (Date.now() < rateLimitedUntil) throw rateLimitError();
+  const query = buildOverpassQuery(latitude, longitude, radiusMeters);
+  const controller = new AbortController();
+  // Some clients do not interrupt a pending body read when aborted.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(timeoutError());
+      controller.abort();
+    }, OVERPASS_REQUEST_TIMEOUT_MS);
+  });
+
+  let data: unknown;
   try {
-    return normalizeOverpassPlaces(rawJson, latitude, longitude);
+    data = await Promise.race([requestPlaces(query, controller.signal), deadline]);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Overpass API returned a malformed places payload.";
-    throw new NearbyPlacesError(message, "INVALID_RESPONSE", response.status);
+    if (error instanceof NearbyPlacesError) throw error;
+    if (controller.signal.aborted) throw timeoutError();
+    throw new NearbyPlacesError(
+      "Could not reach the places service. Check your connection or try again later.",
+      "NETWORK_ERROR",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (data && typeof data === "object" && "remark" in data && typeof data.remark === "string") {
+    if (/timed out|timeout/i.test(data.remark)) throw timeoutError();
+  }
+  try {
+    return normalizeOverpassPlaces(data, latitude, longitude);
+  } catch {
+    throw new NearbyPlacesError(
+      "The places service returned incomplete data. Please try again later.",
+      "INVALID_RESPONSE",
+    );
   }
 }
 
@@ -127,7 +161,19 @@ export async function getNearbyPlaces(
     params.radiusMeters,
   );
 
-  return getOrLoadCachedPlaces(cacheKey, () =>
-    fetchNearbyPlacesFromOverpass(params.latitude, params.longitude, params.radiusMeters),
-  );
+  try {
+    return await getOrLoadCachedPlaces(cacheKey, () =>
+      fetchNearbyPlacesFromOverpass(params.latitude, params.longitude, params.radiusMeters),
+    );
+  } catch (error) {
+    if (
+      error instanceof NearbyPlacesError &&
+      error.code !== "INVALID_RESPONSE" &&
+      (error.code !== "SERVER_ERROR" || (error.status ?? 0) >= 500)
+    ) {
+      const previous = getStalePlaces(cacheKey);
+      if (previous) return previous;
+    }
+    throw error;
+  }
 }
