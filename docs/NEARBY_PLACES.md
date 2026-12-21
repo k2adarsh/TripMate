@@ -88,7 +88,7 @@ Never rely on array indices or randomly generated IDs for saved places or naviga
 ## Caching, Filtering & Error Handling
 
 - **Cache:** Up to 32 successful responses, keyed by exact latitude, longitude and radius. Fresh for ten minutes. During the next twenty minutes a failed refresh (network, timeout, 429 or 5xx) can reuse a non-empty result for that key. This does not renew its lifetime. A successful empty result replaces older data. Errors never become cache entries.
-- **Navigation:** Home and Explore share pending requests. Settled requests release their key, so Retry can start another request. Clearing the cache invalidates pending writes. The existing `useNearbyPlaces` request key and sequence guard hide previous destinations and ignore late responses.
+- **Navigation:** Retry on Home or Explore refreshes all mounted views of the same destination, coordinates and radius. The service shares the pending request, including any fallback. Switching destinations or unmounting removes the retry listener. The request key and sequence guard hide previous destinations and ignore late responses.
 - **Failures:** `NETWORK_ERROR` for transport failures, `TIMEOUT` for the client deadline, HTTP 408/504 or a timeout remark, `SERVER_ERROR` for other unsuccessful statuses except 429, and `INVALID_RESPONSE` for unreadable or malformed data and other non-empty remarks. Only valid results can produce a no-matches state.
 - **Recovery:** On a network error, timeout or HTTP 5xx, prefer recent results for the same key. Otherwise make one request to the fallback address inside the same shared operation. A valid empty list, invalid data, HTTP 429 or other 4xx except 408 does not trigger fallback. After both attempts fail, use Retry. The browser Network panel will still show a failed primary request even if recovery succeeds.
 - **Rate limits:** HTTP 429 returns `RATE_LIMITED`. Uncached requests pause across destinations until the readable `Retry-After` date or delay, defaulting to 30 seconds when unavailable. Retry is manual. Fresh cached results remain available.
@@ -121,7 +121,7 @@ Any screen displaying `NearbyPlace` data must include visible OpenStreetMap attr
 Run `npx tsc --noEmit` and `npx expo start`. Open the web app and filter browser Network requests by `interpreter`.
 
 1. Select Prayagraj, open Explore and check that the same results appear without a second POST. Switch to Manali (Himachal Pradesh), Mumbai, New Delhi and Jaipur. Check that the previous city's places disappear while loading.
-2. In a fresh session, wait for search suggestions, go offline, then select a destination. Restore connectivity and press Retry. Check for JSON containing `elements` and verify the selected city on Home and Explore.
+2. Open Explore, return to Home, wait for search suggestions, go offline and select a destination. Restore connectivity and press Retry on Home. Explore should show the same places without a second tap or request. Repeat with Try again on Explore and check Home.
 3. Block only the primary address in browser DevTools and select an uncached destination. Check for one fallback POST and confirm that opening Explore reuses the result. Remove the block.
 4. Repeat on a device when available. Native networking does not enforce browser CORS. Provider capacity and network reachability still vary.
 
