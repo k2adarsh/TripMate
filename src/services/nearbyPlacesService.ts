@@ -8,6 +8,7 @@ import {
   buildOverpassQuery,
   DEFAULT_SEARCH_RADIUS_METERS,
   OVERPASS_API_URL,
+  OVERPASS_FALLBACK_URL,
   OVERPASS_REQUEST_TIMEOUT_MS,
   validateSearchParams,
 } from "@/features/discovery/overpassQuery";
@@ -51,8 +52,8 @@ function timeoutError(status?: number) {
   );
 }
 
-async function requestPlaces(query: string, signal: AbortSignal): Promise<unknown> {
-  const response = await fetch(OVERPASS_API_URL, {
+async function requestPlaces(url: string, query: string, signal: AbortSignal): Promise<unknown> {
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -96,12 +97,12 @@ async function requestPlaces(query: string, signal: AbortSignal): Promise<unknow
 }
 
 async function fetchNearbyPlacesFromOverpass(
+  url: string,
+  query: string,
   latitude: number,
   longitude: number,
-  radiusMeters: number,
 ): Promise<NearbyPlace[]> {
   if (Date.now() < rateLimitedUntil) throw rateLimitError();
-  const query = buildOverpassQuery(latitude, longitude, radiusMeters);
   const controller = new AbortController();
   // Some clients do not interrupt a pending body read when aborted.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -114,7 +115,7 @@ async function fetchNearbyPlacesFromOverpass(
 
   let data: unknown;
   try {
-    data = await Promise.race([requestPlaces(query, controller.signal), deadline]);
+    data = await Promise.race([requestPlaces(url, query, controller.signal), deadline]);
   } catch (error) {
     if (error instanceof NearbyPlacesError) throw error;
     if (controller.signal.aborted) throw timeoutError();
@@ -162,18 +163,31 @@ export async function getNearbyPlaces(
   );
 
   try {
-    return await getOrLoadCachedPlaces(cacheKey, () =>
-      fetchNearbyPlacesFromOverpass(params.latitude, params.longitude, params.radiusMeters),
-    );
+    return await getOrLoadCachedPlaces(cacheKey, async () => {
+      const query = buildOverpassQuery(params.latitude, params.longitude, params.radiusMeters);
+      const load = (url: string) => fetchNearbyPlacesFromOverpass(url, query, latitude, longitude);
+      try {
+        return await load(OVERPASS_API_URL);
+      } catch (error) {
+        // Both URLs serve VK Maps. Share one fallback and never bypass a quota.
+        if (!isTemporary(error) || getStalePlaces(cacheKey)) throw error;
+        return load(OVERPASS_FALLBACK_URL);
+      }
+    });
   } catch (error) {
-    if (
-      error instanceof NearbyPlacesError &&
-      error.code !== "INVALID_RESPONSE" &&
-      (error.code !== "SERVER_ERROR" || (error.status ?? 0) >= 500)
-    ) {
+    if (isTemporary(error) || (error instanceof NearbyPlacesError && error.code === "RATE_LIMITED")) {
       const previous = getStalePlaces(cacheKey);
       if (previous) return previous;
     }
     throw error;
   }
+}
+
+function isTemporary(error: unknown): boolean {
+  if (!(error instanceof NearbyPlacesError)) return false;
+  return (
+    error.code === "NETWORK_ERROR" ||
+    error.code === "TIMEOUT" ||
+    (error.code === "SERVER_ERROR" && (error.status ?? 0) >= 500)
+  );
 }

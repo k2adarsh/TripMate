@@ -16,22 +16,24 @@ TripMate retrieves real nearby places around a destination's geographic coordina
 
 In Expo Web on Chrome, the original `maps.mail.ru` POST for Prayagraj returned HTTP 504 with `Access-Control-Allow-Origin: *` while weather and search worked. A separate probe reported a busy Overpass dispatcher. The old endpoint also returned 200 on another run. This reproduced intermittent provider overload. It does not establish the cause of every fetch failure. Browsers can hide details of DNS, TLS and CORS failures.
 
-The [OSM public instance list](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances) permits project use of VK Maps. Its current endpoint returned JSON with browser CORS support. Private.coffee returned an HTML runtime error despite HTTP 200 during testing. The main overpass-api.de instance discourages interactive app traffic. TripMate uses one provider with no automatic retries or endpoint rotation.
+The [OSM public instance list](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances) permits project use of VK Maps. Its current endpoint returned JSON with browser CORS support. Private.coffee returned an HTML runtime error despite HTTP 200 during testing. The main overpass-api.de instance discourages interactive app traffic. Both VK Maps addresses returned 80 Manali elements with HTTP 200 and browser CORS enabled in a direct check. Either address can also return 504. They share a provider, so a provider-wide outage can affect both.
 
 ## Overpass Endpoint & Query Structure
 
-- **Endpoint:** `https://maps.vk.com/osm/tools/overpass/api/interpreter` in `overpassQuery.ts`. POST the URL-encoded `data` field with `Content-Type: application/x-www-form-urlencoded` and `Accept: application/json`. The client sets its own User-Agent. No custom headers or browser preflight are needed.
+- **Primary:** `https://maps.vk.com/osm/tools/overpass/api/interpreter`
+- **Fallback:** `https://maps.mail.ru/osm/tools/overpass/api/interpreter`
+- **Request:** Both addresses are configured in `overpassQuery.ts`. POST the URL-encoded `data` field with `Content-Type: application/x-www-form-urlencoded` and `Accept: application/json`. The client sets its own User-Agent. No custom headers or browser preflight are needed.
 - **Default radius:** `3,000` metres
 - **Maximum radius:** `5,000` metres
 - **Timeouts & Limits:**
-  - Server-side Overpass `[timeout:25]` seconds
-  - Client deadline of `45,000` ms through response body reading. The deadline rejects the request and aborts the fetch even if the runtime ignores cancellation.
-  - Returned record cap: `out center 80;`
+  - Server budget of 12 seconds and 64 MiB per query. Smaller resource requests can help with [Overpass load shedding](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), but do not guarantee availability.
+  - Client deadline of 30 seconds per attempt through response body reading, at most two sequential attempts (60 seconds of network wait). The deadline rejects the request and aborts the fetch even if the runtime ignores cancellation.
+  - Returned record cap: `out center qt 80;`
 
 Example generated Overpass QL query (rules grouped by OSM tag key to minimize spatial scan passes):
 
 ```overpass
-[out:json][timeout:25];
+[out:json][timeout:12][maxsize:67108864];
 nwr(around:3000,32.2432,77.1892)["name"]->.named;
 (
   nwr.named["tourism"~"^(museum|gallery|hotel|guest_house|hostel|resort|attraction|viewpoint)$"];
@@ -39,10 +41,10 @@ nwr(around:3000,32.2432,77.1892)["name"]->.named;
   nwr.named["leisure"~"^(park|garden)$"];
   nwr.named["historic"="monument"];
 );
-out center 80;
+out center qt 80;
 ```
 
-Using `nwr(...)` handles OpenStreetMap **nodes**, **ways**, and **relations** in one bounded union. `out center 80;` returns `lat`/`lon` for nodes and `center: { lat, lon }` for area/polyline ways and relations without downloading full node geometries.
+Using `nwr(...)` handles OpenStreetMap **nodes**, **ways**, and **relations** in one bounded union. `out center qt 80;` returns `lat`/`lon` for nodes and `center: { lat, lon }` for area/polyline ways and relations without downloading full node geometries. [Quadtile order](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL#out) avoids sorting by OSM ID. The app sorts the returned subset by distance. The cap means the subset may differ from ID order and cannot guarantee the nearest 80 in a dense area.
 
 ## Supported Categories
 
@@ -87,6 +89,7 @@ Never rely on array indices or randomly generated IDs for saved places or naviga
 - **Cache:** Up to 32 successful responses, keyed by exact latitude, longitude and radius. Fresh for ten minutes. During the next twenty minutes a failed refresh (network, timeout, 429 or 5xx) can reuse a non-empty result for that key. This does not renew its lifetime. A successful empty result replaces older data. Errors never become cache entries.
 - **Navigation:** Home and Explore share pending requests. Settled requests release their key, so Retry can start another request. Clearing the cache invalidates pending writes. The existing `useNearbyPlaces` request key and sequence guard hide previous destinations and ignore late responses.
 - **Failures:** `NETWORK_ERROR` for transport failures, `TIMEOUT` for the client deadline, HTTP 408/504 or a timeout remark, `SERVER_ERROR` for other unsuccessful statuses except 429, and `INVALID_RESPONSE` for unreadable or malformed data and other non-empty remarks. Only valid results can produce a no-matches state.
+- **Recovery:** On a network error, timeout or HTTP 5xx, prefer recent results for the same key. Otherwise make one request to the fallback address inside the same shared operation. A valid empty list, invalid data, HTTP 429 or other 4xx except 408 does not trigger fallback. After both attempts fail, use Retry. The browser Network panel will still show a failed primary request even if recovery succeeds.
 - **Rate limits:** HTTP 429 returns `RATE_LIMITED`. Uncached requests pause across destinations until the readable `Retry-After` date or delay, defaulting to 30 seconds when unavailable. Retry is manual. Fresh cached results remain available.
 - **Local filtering:** `filterPlaces`, `filterPlacesByCategory`, `searchPlacesByName`, `sortPlacesByDistance`, and `clearPlaceFilters` operate solely on already retrieved `NearbyPlace[]` arrays and never trigger API calls.
 
@@ -118,7 +121,8 @@ Run `npx tsc --noEmit` and `npx expo start`. Open the web app and filter browser
 
 1. Select Prayagraj, open Explore and check that the same results appear without a second POST. Switch to Manali (Himachal Pradesh), Mumbai, New Delhi and Jaipur. Check that the previous city's places disappear while loading.
 2. In a fresh session, wait for search suggestions, go offline, then select a destination. Restore connectivity and press Retry. Check for JSON containing `elements` and verify the selected city on Home and Explore.
-3. Repeat on a device when available. Native networking does not enforce browser CORS. Provider capacity and network reachability still vary.
+3. Block only the primary address in browser DevTools and select an uncached destination. Check for one fallback POST and confirm that opening Explore reuses the result. Remove the block.
+4. Repeat on a device when available. Native networking does not enforce browser CORS. Provider capacity and network reachability still vary.
 
 ## Known Limitations
 
