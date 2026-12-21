@@ -62,6 +62,7 @@ Using `nwr(...)` handles OpenStreetMap **nodes**, **ways**, and **relations** in
 ## Data Normalization & Accuracy
 
 - Records missing a valid `type` (`node`, `way`, or `relation`), positive integer `id`, valid coordinates, supported category, or usable `name` (falling back to `name:en`) are skipped.
+- If every record in a non-empty response is unusable, discovery returns `INVALID_RESPONSE` without updating the cache. Mixed responses retain usable places. Only `elements: []` is cached as an empty result.
 - Duplicate elements returned across multiple tag selectors are removed using the composite OSM identity (`osmType` + `osmId`).
 - Optional metadata (`address`, `description`, `website`, `phone`, `openingHours`) is populated strictly from existing OSM tags (`addr:*`, `description`, `short_description`, `website`, `contact:website`, `url`, `phone`, `contact:phone`, `contact:mobile`, `opening_hours`).
 - Synthetic values such as ratings, reviews, prices, images, availability, or travel times are never invented.

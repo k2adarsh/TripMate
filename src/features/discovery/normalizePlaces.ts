@@ -137,7 +137,6 @@ export function normalizeOverpassPlaces(
   const elements = assertValidOverpassResponse(rawResponse);
   const seenIds = new Set<string>();
   const places: NearbyPlace[] = [];
-  let hasOsmElement = false;
 
   for (const element of elements) {
     if (!isPlainObject(element)) continue;
@@ -154,7 +153,6 @@ export function normalizeOverpassPlaces(
       continue;
     }
 
-    hasOsmElement = true;
     const id = buildStableOsmPlaceId(osmType, rawId);
     if (seenIds.has(id)) {
       continue;
@@ -213,8 +211,8 @@ export function normalizeOverpassPlaces(
     places.push(place);
   }
 
-  if (elements.length && !hasOsmElement) {
-    throw new Error("Invalid Overpass API response: no recognizable OSM elements.");
+  if (elements.length > 0 && places.length === 0) {
+    throw new Error("Invalid Overpass API response: no usable places in non-empty results.");
   }
   return places.sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name));
 }
