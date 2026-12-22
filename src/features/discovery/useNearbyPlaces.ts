@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DEFAULT_SEARCH_RADIUS_METERS } from "@/features/discovery/overpassQuery";
 import { registerDiscoveredPlaces } from "@/features/places/placeRegistry";
 import {
   getNearbyPlaces,
@@ -7,6 +8,9 @@ import {
 } from "@/services/nearbyPlacesService";
 import type { Destination } from "@/types/destination";
 import type { NearbyPlace } from "@/types/nearbyPlace";
+
+// Mounted screens retry together. The service shares the in-flight request.
+const retryListeners = new Set<(key: string) => void>();
 
 type FetchState = {
   requestKey: string;
@@ -52,13 +56,25 @@ export function useNearbyPlaces(
   const [state, setState] = useState<FetchState | null>(null);
   const requestSeq = useRef(0);
 
-  const requestKey = destination
-    ? `${destination.id}:${destination.latitude}:${destination.longitude}:${radiusMeters ?? "default"}:${attempt}`
-    : "none";
+  const searchKey = destination
+    ? `${destination.id}:${destination.latitude}:${destination.longitude}:${radiusMeters ?? DEFAULT_SEARCH_RADIUS_METERS}`
+    : null;
+  const requestKey = `${searchKey}:${attempt}`;
+
+  useEffect(() => {
+    if (!searchKey) return;
+    const onRetry = (key: string) => {
+      if (key === searchKey) setAttempt((count) => count + 1);
+    };
+    retryListeners.add(onRetry);
+    return () => {
+      retryListeners.delete(onRetry);
+    };
+  }, [searchKey]);
 
   const retry = useCallback(() => {
-    setAttempt((count) => count + 1);
-  }, []);
+    if (searchKey) retryListeners.forEach((notify) => notify(searchKey));
+  }, [searchKey]);
 
   useEffect(() => {
     if (!destination) {

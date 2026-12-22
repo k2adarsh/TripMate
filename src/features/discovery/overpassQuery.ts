@@ -1,11 +1,13 @@
 import type { NearbyPlaceCategory } from "@/types/nearbyPlace";
 import { isValidCoordinates } from "@/utils/distance";
 
-export const OVERPASS_API_URL = "https://maps.mail.ru/osm/tools/overpass/api/interpreter";
+export const OVERPASS_API_URL = "https://maps.vk.com/osm/tools/overpass/api/interpreter";
+export const OVERPASS_FALLBACK_URL = "https://maps.mail.ru/osm/tools/overpass/api/interpreter";
 export const DEFAULT_SEARCH_RADIUS_METERS = 3000;
 export const MAX_SEARCH_RADIUS_METERS = 5000;
-export const OVERPASS_QUERY_TIMEOUT_SECONDS = 25;
-export const OVERPASS_REQUEST_TIMEOUT_MS = 45_000;
+export const OVERPASS_QUERY_TIMEOUT_SECONDS = 12;
+const OVERPASS_MAX_BYTES = 64 * 1024 * 1024;
+export const OVERPASS_REQUEST_TIMEOUT_MS = 30_000;
 export const MAX_OVERPASS_RECORDS = 80;
 
 export type OverpassTagRule = {
@@ -88,7 +90,7 @@ export function validateSearchParams(
 /**
  * Builds a bounded Overpass QL query retrieving named nodes, ways, and relations
  * within the configured radius around the target coordinate.
- * Rules are grouped by OSM tag key to minimize spatial scan passes on Overpass.
+ * Find named elements in the radius once, then filter that set by tag.
  */
 export function buildOverpassQuery(
   latitude: number,
@@ -113,15 +115,16 @@ export function buildOverpassQuery(
         values.length === 1
           ? `["${key}"="${values[0]}"]`
           : `["${key}"~"^(${values.join("|")})$"]`;
-      return `  nwr(around:${boundedRadius},${formattedLat},${formattedLon})${filter}["name"];`;
+      return `  nwr.named${filter};`;
     })
     .join("\n");
 
   return [
-    `[out:json][timeout:${OVERPASS_QUERY_TIMEOUT_SECONDS}];`,
+    `[out:json][timeout:${OVERPASS_QUERY_TIMEOUT_SECONDS}][maxsize:${OVERPASS_MAX_BYTES}];`,
+    `nwr(around:${boundedRadius},${formattedLat},${formattedLon})["name"]->.named;`,
     `(`,
     selectorClauses,
     `);`,
-    `out center ${MAX_OVERPASS_RECORDS};`,
+    `out center qt ${MAX_OVERPASS_RECORDS};`,
   ].join("\n");
 }

@@ -114,7 +114,7 @@ export function assertValidOverpassResponse(raw: unknown): RawOverpassElement[] 
     throw new Error("Invalid Overpass API response: expected a JSON object.");
   }
 
-  if (typeof raw.remark === "string" && /error|timed out|exceeded/i.test(raw.remark)) {
+  if (typeof raw.remark === "string" && raw.remark.trim()) {
     throw new Error(`Overpass API returned an error: ${raw.remark}`);
   }
 
@@ -211,5 +211,8 @@ export function normalizeOverpassPlaces(
     places.push(place);
   }
 
+  if (elements.length > 0 && places.length === 0) {
+    throw new Error("Invalid Overpass API response: no usable places in non-empty results.");
+  }
   return places.sort((a, b) => a.distanceMeters - b.distanceMeters || a.name.localeCompare(b.name));
 }
