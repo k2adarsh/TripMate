@@ -1,14 +1,25 @@
+import { Image } from "expo-image";
 import { SymbolView, type SymbolViewProps } from "expo-symbols";
-import { StyleSheet, Text, View } from "react-native";
+import { useState } from "react";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { getInitials, type Profile } from "./mockProfile";
+import { getInitials } from "./mockProfile";
 import type { ProfilePalette } from "./palette";
 
 type Props = {
-  profile: Profile;
+  displayName: string;
+  email?: string | null;
+  homeCity?: string | null;
+  bio?: string | null;
+  avatarUrl?: string | null;
+  isGuest: boolean;
+  isLoading?: boolean;
   colors: ProfilePalette;
   topInset: number;
   isWide: boolean;
+  onSignIn?: () => void;
+  onCreateAccount?: () => void;
+  onEditProfile?: () => void;
 };
 
 function Fact({
@@ -28,8 +39,23 @@ function Fact({
   );
 }
 
-export function ProfileHeader({ profile, colors, topInset, isWide }: Props) {
-  const { currency } = profile;
+export function ProfileHeader({
+  displayName,
+  email,
+  homeCity,
+  bio,
+  avatarUrl,
+  isGuest,
+  isLoading = false,
+  colors,
+  topInset,
+  isWide,
+  onSignIn,
+  onCreateAccount,
+  onEditProfile,
+}: Props) {
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatarImage = Boolean(avatarUrl && failedAvatarUrl !== avatarUrl);
 
   return (
     <View
@@ -49,15 +75,27 @@ export function ProfileHeader({ profile, colors, topInset, isWide }: Props) {
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <Text
-            style={[
-              styles.initials,
-              isWide && styles.initialsWide,
-              { color: colors.avatarInk },
-            ]}
-          >
-            {getInitials(profile.name)}
-          </Text>
+          {showAvatarImage ? (
+            <Image
+              source={{ uri: avatarUrl ?? undefined }}
+              contentFit="cover"
+              style={[
+                styles.avatarImage,
+                isWide && styles.avatarImageWide,
+              ]}
+              onError={() => setFailedAvatarUrl(avatarUrl ?? null)}
+            />
+          ) : (
+            <Text
+              style={[
+                styles.initials,
+                isWide && styles.initialsWide,
+                { color: colors.avatarInk },
+              ]}
+            >
+              {isGuest ? "TM" : getInitials(displayName) || "U"}
+            </Text>
+          )}
         </View>
 
         <View style={styles.details}>
@@ -65,27 +103,93 @@ export function ProfileHeader({ profile, colors, topInset, isWide }: Props) {
             accessibilityRole="header"
             style={[styles.name, isWide && styles.nameWide, { color: colors.bandInk }]}
           >
-            {profile.name}
+            {displayName}
           </Text>
+
           <View style={styles.facts}>
+            {!isGuest && email ? (
+              <Fact
+                icon={{ ios: "envelope.fill", android: "mail", web: "mail" }}
+                text={email}
+                colors={colors}
+              />
+            ) : null}
+
             <Fact
               icon={{ ios: "mappin.and.ellipse", android: "home_pin", web: "home_pin" }}
-              text={profile.homeBase}
-              colors={colors}
-            />
-            <Fact
-              icon={{
-                ios: "indianrupeesign",
-                android: "currency_rupee",
-                web: "currency_rupee",
-              }}
-              text={`Budgets in ${currency.name} (${currency.symbol})`}
+              text={
+                isGuest
+                  ? "Exploring in Guest Mode"
+                  : homeCity?.trim() || "Home city not set yet"
+              }
               colors={colors}
             />
           </View>
-          <Text style={[styles.note, { color: colors.bandMuted }]}>
-            Sample profile. Accounts arrive in a later version.
-          </Text>
+
+          {!isGuest && bio?.trim() ? (
+            <Text style={[styles.bio, { color: colors.bandInk }]}>{bio.trim()}</Text>
+          ) : (
+            <Text style={[styles.note, { color: colors.bandMuted }]}>
+              {isLoading
+                ? "Restoring your TripMate session..."
+                : isGuest
+                  ? "Sign in or create an account to save and customize your TripMate profile."
+                  : "Personalize your profile with a short bio and home city."}
+            </Text>
+          )}
+
+          <View style={styles.actions}>
+            {isGuest ? (
+              <>
+                {onSignIn && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={onSignIn}
+                    style={({ pressed }) => [
+                      styles.primaryPill,
+                      { backgroundColor: colors.avatar },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.primaryPillText, { color: colors.avatarInk }]}>
+                      Sign In
+                    </Text>
+                  </Pressable>
+                )}
+                {onCreateAccount && (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={onCreateAccount}
+                    style={({ pressed }) => [
+                      styles.secondaryPill,
+                      { borderColor: colors.bandMuted },
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Text style={[styles.secondaryPillText, { color: colors.bandInk }]}>
+                      Create Account
+                    </Text>
+                  </Pressable>
+                )}
+              </>
+            ) : (
+              onEditProfile && (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={onEditProfile}
+                  style={({ pressed }) => [
+                    styles.secondaryPill,
+                    { borderColor: colors.bandMuted },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text style={[styles.secondaryPillText, { color: colors.bandInk }]}>
+                    Edit Profile
+                  </Text>
+                </Pressable>
+              )
+            )}
+          </View>
         </View>
       </View>
     </View>
@@ -119,8 +223,19 @@ const styles = StyleSheet.create({
     borderRadius: 36,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "hidden",
   },
   avatarWide: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+  },
+  avatarImage: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+  },
+  avatarImageWide: {
     width: 80,
     height: 80,
     borderRadius: 40,
@@ -137,18 +252,18 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   name: {
-    fontSize: 40,
-    lineHeight: 46,
+    fontSize: 36,
+    lineHeight: 42,
     fontWeight: "800",
-    letterSpacing: -1.5,
+    letterSpacing: -1.2,
   },
   nameWide: {
-    fontSize: 44,
-    lineHeight: 50,
-    letterSpacing: -1.7,
+    fontSize: 42,
+    lineHeight: 48,
+    letterSpacing: -1.5,
   },
   facts: {
-    marginTop: 14,
+    marginTop: 12,
     gap: 8,
   },
   fact: {
@@ -157,14 +272,53 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   factText: {
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15,
+    lineHeight: 21,
     fontWeight: "600",
     flexShrink: 1,
   },
+  bio: {
+    marginTop: 14,
+    fontSize: 15,
+    lineHeight: 22,
+    maxWidth: 560,
+  },
   note: {
-    marginTop: 16,
+    marginTop: 14,
     fontSize: 14,
     lineHeight: 20,
+    maxWidth: 560,
+  },
+  actions: {
+    marginTop: 16,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+  },
+  primaryPill: {
+    minHeight: 40,
+    paddingHorizontal: 18,
+    borderRadius: 100,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  primaryPillText: {
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  secondaryPill: {
+    minHeight: 40,
+    paddingHorizontal: 18,
+    borderRadius: 100,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  secondaryPillText: {
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });

@@ -1,22 +1,28 @@
 import { useRef, useState, useSyncExternalStore } from "react";
 import {
   Platform,
+  Pressable,
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
   Switch,
+  Text,
   View,
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AuthModal } from "@/components/auth/AuthModal";
+import { SignOutConfirmModal } from "@/components/auth/SignOutConfirmModal";
 import { AppearanceToggle } from "@/components/profile/AppearanceToggle";
-import { mockProfile } from "@/components/profile/mockProfile";
+import { EditProfileModal } from "@/components/profile/EditProfileModal";
 import { profilePalette } from "@/components/profile/palette";
 import { ProfileHeader } from "@/components/profile/ProfileHeader";
 import { ProfileRow } from "@/components/profile/ProfileRow";
 import { ProfileSection } from "@/components/profile/ProfileSection";
 import { useThemeMode } from "@/context/theme-mode";
+import { useAuth } from "@/features/auth/useAuth";
+import type { AuthMode } from "@/types/auth";
 
 type Note = "about" | "help";
 
@@ -30,15 +36,34 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { colorMode } = useThemeMode();
+  const isDark = colorMode === "dark";
   const colors = profilePalette[colorMode];
   const hydrated = useSyncExternalStore(subscribe, onClient, onServer);
+
+  const auth = useAuth();
   const [openNote, setOpenNote] = useState<Note | null>(null);
+  const [authModalVisible, setAuthModalVisible] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<AuthMode>("login");
+  const [editProfileVisible, setEditProfileVisible] = useState(false);
+  const [signOutVisible, setSignOutVisible] = useState(false);
+
   const scrollRef = useRef<ScrollViewInstance>(null);
   const columnY = useRef(0);
   const settingsY = useRef(0);
   const isWide = width >= 760;
   // From laptop width the two groups sit side by side, like Explore's card grid.
   const twoColumns = width >= 1024;
+
+  const effectiveAuthModalVisible =
+    authModalVisible || auth.status === "recovery";
+  const effectiveAuthModalMode: AuthMode =
+    auth.status === "recovery" ? "update-password" : authModalMode;
+
+  const openAuthModal = (mode: AuthMode) => {
+    auth.clearFeedback();
+    setAuthModalMode(mode);
+    setAuthModalVisible(true);
+  };
 
   const toggleNote = (note: Note) =>
     setOpenNote((current) => (current === note ? null : note));
@@ -53,6 +78,21 @@ export default function ProfileScreen() {
     return <View style={[styles.screen, { backgroundColor: colors.background }]} />;
   }
 
+  const isAuthenticated =
+    auth.status === "authenticated" || auth.status === "recovery";
+  const isGuest = !isAuthenticated;
+
+  const displayName = isAuthenticated
+    ? auth.profile?.full_name?.trim() ||
+      auth.user?.email.split("@")[0] ||
+      "TripMate Traveller"
+    : "Guest Explorer";
+
+  const statusBannerText = auth.error || auth.notice;
+  const statusBannerIsError = Boolean(auth.error);
+  const dangerBg = isDark ? "#3B1B1B" : "#FEE2E2";
+  const dangerText = isDark ? "#FCA5A5" : "#991B1B";
+
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <ScrollView
@@ -60,11 +100,75 @@ export default function ProfileScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 112 }}
       >
         <ProfileHeader
-          profile={mockProfile}
+          displayName={displayName}
+          email={auth.user?.email}
+          homeCity={auth.profile?.home_city}
+          bio={auth.profile?.bio}
+          avatarUrl={auth.profile?.avatar_url}
+          isGuest={isGuest}
+          isLoading={auth.status === "loading"}
           colors={colors}
           topInset={Platform.OS === "web" ? 0 : insets.top}
           isWide={isWide}
+          onSignIn={() => openAuthModal("login")}
+          onCreateAccount={() => openAuthModal("signup")}
+          onEditProfile={() => {
+            auth.clearFeedback();
+            setEditProfileVisible(true);
+          }}
         />
+
+        {!auth.isConfigured && (
+          <View style={styles.bannerWrap}>
+            <View style={[styles.statusBanner, { backgroundColor: colors.surface, borderColor: colors.track }]}>
+              <Text style={[styles.statusTitle, { color: colors.ink }]}>
+                Guest Mode (Supabase not configured)
+              </Text>
+              <Text style={[styles.statusBody, { color: colors.muted }]}>
+                TripMate runs smoothly without backend keys. Set EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY in .env to enable sign in and profile sync.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {statusBannerText && !authModalVisible && !editProfileVisible && (
+          <View style={styles.bannerWrap}>
+            <View
+              accessibilityLiveRegion="polite"
+              style={[
+                styles.statusBanner,
+                {
+                  backgroundColor: statusBannerIsError ? dangerBg : colors.pale,
+                  borderColor: statusBannerIsError ? dangerText : colors.track,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusBody,
+                  { color: statusBannerIsError ? dangerText : colors.ink, flex: 1 },
+                ]}
+              >
+                {statusBannerText}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss notification"
+                onPress={auth.clearFeedback}
+                hitSlop={8}
+              >
+                <Text
+                  style={[
+                    styles.dismissText,
+                    { color: statusBannerIsError ? dangerText : colors.accent },
+                  ]}
+                >
+                  Dismiss
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
         <View
           style={[styles.column, twoColumns && styles.columnWide]}
@@ -77,6 +181,45 @@ export default function ProfileScreen() {
             colors={colors}
             style={twoColumns && styles.half}
           >
+            {isAuthenticated ? (
+              <>
+                <ProfileRow
+                  icon={{ ios: "person.crop.circle.fill", android: "person", web: "person" }}
+                  title="Edit Profile"
+                  description="Update your name, home city, bio, and avatar"
+                  onPress={() => {
+                    auth.clearFeedback();
+                    setEditProfileVisible(true);
+                  }}
+                  colors={colors}
+                />
+                <ProfileRow
+                  icon={{ ios: "rectangle.portrait.and.arrow.right", android: "logout", web: "logout" }}
+                  title="Log Out"
+                  description={`Signed in as ${auth.user?.email ?? ""}`}
+                  onPress={() => setSignOutVisible(true)}
+                  colors={colors}
+                />
+              </>
+            ) : (
+              <>
+                <ProfileRow
+                  icon={{ ios: "person.fill.checkmark", android: "login", web: "login" }}
+                  title="Sign In"
+                  description="Access your TripMate account and saved profile"
+                  onPress={() => openAuthModal("login")}
+                  colors={colors}
+                />
+                <ProfileRow
+                  icon={{ ios: "person.badge.plus", android: "person_add", web: "person_add" }}
+                  title="Create Account"
+                  description="Register with your email to personalize TripMate"
+                  onPress={() => openAuthModal("signup")}
+                  colors={colors}
+                />
+              </>
+            )}
+
             <ProfileRow
               icon={{ ios: "map.fill", android: "map", web: "map" }}
               title="My Trips"
@@ -103,7 +246,7 @@ export default function ProfileScreen() {
               title="About TripMate"
               description="What TripMate is and who builds it"
               onPress={() => toggleNote("about")}
-              note="Coming in a later version: what TripMate does, the open data behind it, and the people building it."
+              note="TripMate connects open travel discovery data with Supabase-powered accounts so travellers can plan with confidence."
               expanded={openNote === "about"}
               colors={colors}
             />
@@ -153,13 +296,46 @@ export default function ProfileScreen() {
               title="Help and Support"
               description="Guides and a way to reach the team"
               onPress={() => toggleNote("help")}
-              note="Coming in a later version: guides for planning a trip and a way to contact the TripMate team."
+              note="Need help with your account? Use Forgot Password on the Sign In screen to reset credentials anytime."
               expanded={openNote === "help"}
               colors={colors}
             />
           </ProfileSection>
         </View>
       </ScrollView>
+
+      <AuthModal
+        visible={effectiveAuthModalVisible}
+        initialMode={effectiveAuthModalMode}
+        colors={colors}
+        isDark={isDark}
+        onClose={() => setAuthModalVisible(false)}
+      />
+
+      <EditProfileModal
+        visible={editProfileVisible}
+        email={auth.user?.email ?? ""}
+        profile={auth.profile}
+        busy={auth.busyAction === "profile"}
+        colors={colors}
+        isDark={isDark}
+        onClose={() => setEditProfileVisible(false)}
+        onSave={auth.saveProfile}
+      />
+
+      <SignOutConfirmModal
+        visible={signOutVisible}
+        busy={auth.busyAction === "logout"}
+        colors={colors}
+        isDark={isDark}
+        onCancel={() => setSignOutVisible(false)}
+        onConfirm={async () => {
+          const result = await auth.signOut();
+          if (result.ok) {
+            setSignOutVisible(false);
+          }
+        }}
+      />
     </View>
   );
 }
@@ -167,6 +343,38 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  bannerWrap: {
+    width: "100%",
+    maxWidth: 1180,
+    alignSelf: "center",
+    paddingHorizontal: 24,
+    marginTop: 20,
+  },
+  statusBanner: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  statusTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+    width: "100%",
+  },
+  statusBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: "600",
+  },
+  dismissText: {
+    fontSize: 13,
+    fontWeight: "800",
   },
   // Same page width and margins as the Explore screen.
   column: {
