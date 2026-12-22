@@ -14,6 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ExternalLink } from "@/components/external-link";
+import { BudgetPlannerModal } from "@/components/budget/BudgetPlannerModal";
 import { PlaceCard } from "@/components/places/PlaceCard";
 import { DestinationSearch } from "@/components/home/DestinationSearch";
 import { DestinationSuggestions } from "@/components/home/DestinationSuggestions";
@@ -55,6 +56,7 @@ export default function HomeScreen() {
   const recentDestinations = useRecentDestinations();
   const nearby = useNearbyPlaces(selectedDestination);
   const [showSampleTrips, setShowSampleTrips] = useState(true);
+  const [showBudgetPlanner, setShowBudgetPlanner] = useState(false);
 
   const isLiveSearchActive = search.trimmedQuery.length >= MIN_SEARCH_LENGTH;
   const selectedLocationLabel = selectedDestination
@@ -105,6 +107,7 @@ export default function HomeScreen() {
         : "100%";
 
   return (
+    <>
     <ScrollView
       style={{ flex: 1, backgroundColor: colors.background }}
       keyboardShouldPersistTaps="handled"
@@ -310,6 +313,14 @@ export default function HomeScreen() {
               icon="♡"
               colors={colors}
               onPress={() => router.push("/saved")}
+            />
+
+            <QuickAction
+              title="Budget Planner"
+              subtitle="Plan allocations & track expenses"
+              icon="₹"
+              colors={colors}
+              onPress={() => setShowBudgetPlanner(true)}
             />
           </View>
         </View>
@@ -580,6 +591,18 @@ export default function HomeScreen() {
 
       </View>
     </ScrollView>
+
+    <BudgetPlannerModal
+      visible={showBudgetPlanner}
+      onClose={() => setShowBudgetPlanner(false)}
+      colors={colors}
+      colorMode={colorMode}
+      onNavigateToTrips={() => {
+        setShowBudgetPlanner(false);
+        router.push("/trips");
+      }}
+    />
+    </>
   );
 }
 
