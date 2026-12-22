@@ -1,3 +1,8 @@
+import { getTripDates } from "@/features/itinerary/generateItinerary";
+import { getItinerary, saveItinerary, deleteItinerary } from "@/features/itinerary/itineraryStore";
+import { reconcileTripDates } from "@/features/itinerary/customizeItinerary";
+import { DEFAULT_PREFERENCES, type TravelPreferences } from "@/types/itinerary";
+
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
@@ -183,11 +188,28 @@ export default function TripsScreen() {
 
   const isEmpty = filteredTrips.length === 0 && !loading;
 
-  const handleCreateTrip = async (data: TripFormData) => {
+  const handleCreateTrip = async (data: TripFormData, preferences: TravelPreferences = DEFAULT_PREFERENCES) => {
     if (submitting) return;
     setSubmitting(true);
     try {
       const created = await createTrip(data);
+
+      try {
+        const itinerary = {
+          tripId: created.id,
+          preferences,
+          days: getTripDates(created.startDate, created.endDate).map(date => ({
+            date,
+            activities: [],
+            notes: "",
+          })),
+          archivedDays: [],
+          pendingGeneration: true,
+        };
+        await saveItinerary(itinerary);
+      } catch (error) {
+        console.warn("Itinerary generation failed", error);
+      }
       setShowForm(false);
       setPrefillDraft(null);
       showToast(`✓ "${created.title}" created`);
@@ -201,6 +223,16 @@ export default function TripsScreen() {
     setSubmitting(true);
     try {
       const updated = await updateTrip(editingTrip.id, data);
+
+      try {
+        const saved = await getItinerary(updated.id);
+
+        if (saved) {
+          await saveItinerary(reconcileTripDates(saved, updated));
+        }
+      } catch (error) {
+        console.warn("Itinerary update failed", error);
+      }
       setEditingTrip(null);
       setShowForm(false);
       showToast(`✓ "${updated.title}" updated`);
@@ -215,6 +247,12 @@ export default function TripsScreen() {
     const removedTitle = deletingTrip.title;
     try {
       await deleteTrip(deletingTrip.id);
+
+      try {
+        await deleteItinerary(deletingTrip.id);
+      } catch (error) {
+        console.warn("Itinerary cleanup failed", error);
+      }
       setDeletingTrip(null);
       showToast(`✓ "${removedTitle}" deleted`);
     } finally {

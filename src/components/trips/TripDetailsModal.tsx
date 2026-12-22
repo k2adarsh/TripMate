@@ -1,3 +1,4 @@
+import { ItineraryPlanner } from "@/components/itinerary/ItineraryPlanner";
 import { Image } from "expo-image";
 import {
   Modal,
@@ -417,6 +418,14 @@ export function TripDetailsModal({
                 <Text style={[styles.description, { color: colors.ink }]}>
                   {displayDescription}
                 </Text>
+              )}
+
+              {isUserTrip && (
+                <ItineraryPlanner
+                  key={trip.id}
+                  trip={trip}
+                  colors={colors}
+                />
               )}
 
               {isUserTrip ? (
